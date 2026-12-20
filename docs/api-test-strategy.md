@@ -1,27 +1,26 @@
 # Estrategia de Pruebas API — Library Service (`challenge-03-api`)
 
-## 1. Arquitectura y Separación de Responsabilidades
+## 1. Arquitectura
 
-- **Capa de Transporte (`clients/LibraryApiClient.ts`):** Encapsula `APIRequestContext`, normaliza `API_BASE_URL`, mide latencia (`durationMs`) con `performance.now()`, parsea JSON de forma segura sin lanzar excepciones ante cuerpos vacíos o no-JSON, y propaga errores de red/transporte. No contiene assertions.
-- **Capa de Datos (`helpers/test-data.factory.ts`):** Genera payloads únicos y rastreables por ejecución usando timestamp + secuencia + entropía criptográfica, evitando colisiones en ejecución paralela (`fullyParallel: true`).
-- **Capa de Contratos (`schemas/library.schemas.ts`):** Define esquemas JSON Schema (Ajv) para validar estructura, claves obligatorias, tipos y patrón `^[0-9]+$` en `aisle`.
-- **Capa de Validación (`helpers/assertions.ts`):** Funciones reutilizables para status code, `Content-Type`, JSON Schema, tipos, valores esperados, SLA de tiempo (`API_MAX_RESPONSE_MS`) y adjunto de evidencias al reporte.
-- **Capa de Limpieza (`helpers/cleanup.ts`):** Helper `safeCleanupBooks` invocado en bloques `finally` que registra errores de limpieza de forma independiente sin enmascarar fallos del test principal.
+- **Transporte ([LibraryApiClient.ts](file:///Users/onielsantos/Desktop/Hackaran%20Banreservas/challenge-03-api/clients/LibraryApiClient.ts)):** Encapsula `APIRequestContext`, normaliza `API_BASE_URL` eliminando barras finales, mide `durationMs` completo (incluyendo `await response.text()`) con `performance.now()`, parsea JSON solo si el cuerpo no está vacío y propaga errores de transporte. No contiene assertions.
+- **Datos ([test-data.factory.ts](file:///Users/onielsantos/Desktop/Hackaran%20Banreservas/challenge-03-api/helpers/test-data.factory.ts)):** Genera tokens de 12 dígitos sin truncamiento (`timestamp(4) + pid(2) + seq(3) + random(3)`), aislando workers paralelos. En `createValidBook`, el primer dígito de `aisle` es siempre `1–9` porque el backend almacena `aisle` numéricamente y elimina ceros a la izquierda.
+- **Contratos ([library.schemas.ts](file:///Users/onielsantos/Desktop/Hackaran%20Banreservas/challenge-03-api/schemas/library.schemas.ts)):** Esquemas Ajv estrictos (`additionalProperties: false`) para respuestas exitosas (`addBookSuccessSchema`, `getBookSuccessSchema`, `deleteBookSuccessSchema`) y esquema separado `errorResponseSchema` para errores `404`.
+- **Assertions ([assertions.ts](file:///Users/onielsantos/Desktop/Hackaran%20Banreservas/challenge-03-api/helpers/assertions.ts)):** Validaciones reutilizables de status, `Content-Type`, JSON Schema, campos obligatorios, coincidencia de libro, SLA (`API_MAX_RESPONSE_MS`) y adjunto de evidencias JSON en los reportes.
+- **Limpieza ([cleanup.ts](file:///Users/onielsantos/Desktop/Hackaran%20Banreservas/challenge-03-api/helpers/cleanup.ts)):** `safeCleanupBooks` ejecutado en `finally`, registrando y adjuntando fallos de limpieza al reporte sin enmascarar errores funcionales previos.
 
-## 2. Discrepancias y Observaciones del Servicio Real
+## 2. Manejo de Errores y Discrepancias Observadas
 
-1. **Inconsistencia de capitalización en claves JSON:**
-   - `POST /Addbook.php` retorna `"Msg"` (PascalCase).
-   - `POST /DeleteBook.php` y `GET /GetBook.php` (404) retornan `"msg"` (lowercase).
-   - Documentado y validado mediante esquemas separados (`addBookSuccessSchema` vs `deleteBookSuccessSchema`).
-2. **Respuesta `404` en `GET /GetBook.php` y `POST /DeleteBook.php`:**
-   - El servicio real devuelve `404` con cuerpo JSON (`{"msg": "..."}`) y `Content-Type: application/json;charset=UTF-8`. El cliente soporta tanto cuerpos JSON como cuerpos vacíos o texto plano sin fallar en `JSON.parse`.
-3. **SLA de tiempo (`API_MAX_RESPONSE_MS=500`):**
-   - La primera petición HTTPS de cada worker incurre en resolución DNS + handshake TLS (~1000–2050 ms), haciendo que `API-001` exceda el límite de `500 ms` (`2018.01 ms`).
-   - Las peticiones subsecuentes sobre la conexión reutilizada (keep-alive) oscilan entre `284 ms` y `367 ms` (`API-003`, `API-005`, `API-007`), cumpliendo el SLA.
-   - Se mantiene `API_MAX_RESPONSE_MS=500` sin relajar la assertion, reportando el incumplimiento como hallazgo real de latencia externa / cold-start.
+1. **Inconsistencia de capitalización:** `POST /Addbook.php` devuelve `"Msg"`, mientras `POST /DeleteBook.php` y `GET /GetBook.php` (`404`) devuelven `"msg"`.
+2. **Comportamiento de `aisle` alfabético (`API-002`):** `POST /Addbook.php` devuelve HTTP `500` con cuerpo vacío (`""`) y no persiste ningún libro (`GET` posterior retorna `404`). Se documenta como comportamiento observado de la API.
+3. **Almacenamiento numérico de `aisle`:** El servidor elimina ceros iniciales en `aisle` (por ejemplo `"001993"` → `"1993"`), validado y resuelto en `TestDataFactory`.
 
-## 3. Gestión de Riesgos
+## 3. Paralelismo y Estabilidad
 
-- **Sin reintentos indiscriminados (`retries: 0`):** Evita duplicación de efectos secundarios en operaciones `POST`.
-- **Independencia de escenarios:** Ningún test comparte IDs estáticos; cada caso crea y limpia sus propios recursos.
+- `fullyParallel: true`, `workers: 4` en local, `retries: 0` para evitar duplicación de efectos secundarios en `POST`.
+- Validado con `npm run test:repeat` (`--repeat-each=3`, 21 ejecuciones paralelas): `18/18` ejecuciones de `API-002..API-007` aprobadas sin flakiness ni colisiones.
+
+## 4. Métricas de Rendimiento y Limitaciones del Servicio Externo
+
+- La métrica `durationMs` mide únicamente la llamada HTTP (`request.*` + lectura del cuerpo), separada de la duración total del test (`testDuration` en Playwright, que incluye setup, verificaciones `GET` y `finally` cleanup).
+- La primera petición HTTPS de cada `APIRequestContext` incluye DNS + TCP + TLS (~880–1050 ms), superando `API_MAX_RESPONSE_MS=500`. Las peticiones posteriores sobre conexión keep-alive responden entre `274 ms` y `402 ms`.
+
