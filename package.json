@@ -1,0 +1,22 @@
+{
+  "name": "challenge-03-api",
+  "version": "1.0.0",
+  "description": "Playwright API Automation, Contract Validation, and Integrated CRUD Test Suite for Library API",
+  "private": true,
+  "scripts": {
+    "test": "playwright test",
+    "test:addbook": "playwright test tests/addbook.spec.ts",
+    "test:getbook": "playwright test tests/getbook.spec.ts",
+    "test:deletebook": "playwright test tests/deletebook.spec.ts",
+    "test:crud": "playwright test tests/crud-integration.spec.ts",
+    "typecheck": "tsc --noEmit",
+    "report": "playwright show-report reports/html"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.50.0",
+    "@types/node": "^22.10.0",
+    "ajv": "^8.17.1",
+    "dotenv": "^16.4.7",
+    "typescript": "^5.7.2"
+  }
+}
