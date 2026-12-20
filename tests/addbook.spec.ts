@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from '../fixtures/api.fixture';
 import { LibraryApiClient } from '../clients/LibraryApiClient';
 import {
   assertBookMatches,
@@ -17,8 +17,8 @@ import { TestDataFactory } from '../helpers/test-data.factory';
 import { addBookSuccessSchema, getBookSuccessSchema } from '../schemas/library.schemas';
 
 test.describe('POST /Addbook.php — Functional Suite', () => {
-  test('API-001 — Crear libro válido', async ({ request }, testInfo) => {
-    const client = new LibraryApiClient(request);
+  test('API-001 — Crear libro válido', async ({ warmApiRequest }, testInfo) => {
+    const client = new LibraryApiClient(warmApiRequest);
     const book = TestDataFactory.createValidBook('api-001');
     const createdIds = new Set<string>();
 
