@@ -96,13 +96,19 @@ test.describe('CRUD Integration Suite', () => {
         assertBookMatches(body[0], book2.payload);
       });
 
-      await test.step('11-12. Eliminar el primer libro y confirmar eliminación', async () => {
+      await test.step('11-12. Eliminar el primer libro y confirmar que el segundo sigue existiendo', async () => {
         const res = await client.deleteBook({ ID: book1Id });
         await attachApiEvidence(testInfo, 'API-007-delete-book1', res);
         assertStatusCode(res, 200, 'Step 11-12: Delete Book 1');
         const body = assertJsonBody(res);
         assertSchema(body, deleteBookSuccessSchema, 'deleteBookSuccessSchema (Book 1)');
         pendingCleanupIds.delete(book1Id);
+
+        const checkBook2 = await client.getBook(book2Id);
+        await attachApiEvidence(testInfo, 'API-007-verify-book2-still-exists', checkBook2);
+        assertStatusCode(checkBook2, 200, 'Step 11-12: Verify Book 2 Still Exists');
+        const book2Body = assertJsonBody(checkBook2);
+        assertBookMatches(book2Body[0], book2.payload);
       });
 
       await test.step('13-14. Eliminar el segundo libro y confirmar eliminación', async () => {
@@ -126,7 +132,7 @@ test.describe('CRUD Integration Suite', () => {
         assertStatusCode(res, 404, 'Step 17-18: Verify Book 2 Deleted');
       });
     } finally {
-      await safeCleanupBooks(client, pendingCleanupIds, 'API-007');
+      await safeCleanupBooks(client, pendingCleanupIds, 'API-007', testInfo);
     }
   });
 });

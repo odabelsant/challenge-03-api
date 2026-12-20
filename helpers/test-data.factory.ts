@@ -9,13 +9,21 @@ export interface GeneratedBookData {
 
 let sequenceCounter = 0;
 
-function nextUniqueDigits(length: number): string {
+/**
+ * Builds a collision-resistant numeric token combining:
+ * - last 4 digits of epoch ms
+ * - 2 digits of process PID (isolates parallel Playwright workers)
+ * - 3 digits of monotonic sequence
+ * - 3 digits of cryptographic randomness
+ * Total = 12 unique digits (no truncation of worker/random entropy).
+ */
+function nextUniqueToken(): string {
   sequenceCounter = (sequenceCounter + 1) % 1000;
-  const timestampPart = Date.now().toString().slice(-6);
+  const timePart = Date.now().toString().slice(-4);
+  const pidPart = (process.pid % 100).toString().padStart(2, '0');
   const seqPart = sequenceCounter.toString().padStart(3, '0');
-  const randomPart = crypto.randomInt(100, 999).toString();
-  const combined = `${timestampPart}${seqPart}${randomPart}`;
-  return combined.slice(0, length);
+  const randPart = crypto.randomInt(100, 999).toString();
+  return `${timePart}${pidPart}${seqPart}${randPart}`;
 }
 
 /**
@@ -23,13 +31,15 @@ function nextUniqueDigits(length: number): string {
  */
 export class TestDataFactory {
   static createValidBook(scenarioTag = 'qa'): GeneratedBookData {
-    const uniqueSuffix = nextUniqueDigits(8);
-    const isbn = `978${uniqueSuffix.slice(0, 6)}`;
-    const aisle = `${uniqueSuffix.slice(4)}${crypto.randomInt(10, 99)}`;
+    const token = nextUniqueToken();
+    const isbn = `978${token.slice(0, 6)}`;
+    // Ensure aisle never starts with '0' because the backend stores aisle numerically and strips leading zeros
+    const nonZeroLead = crypto.randomInt(1, 9).toString();
+    const aisle = `${nonZeroLead}${token.slice(6)}`;
     const expectedId = `${isbn}${aisle}`;
 
     const payload: AddBookRequest = {
-      name: `Clean API Automation [${scenarioTag}-${uniqueSuffix}]`,
+      name: `Clean API Automation [${scenarioTag}-${token}]`,
       isbn,
       aisle,
       author: `QA Architect ${scenarioTag}`,
@@ -38,18 +48,18 @@ export class TestDataFactory {
     return {
       payload,
       expectedId,
-      tag: `${scenarioTag}-${uniqueSuffix}`,
+      tag: `${scenarioTag}-${token}`,
     };
   }
 
   static createBookWithAlphabeticAisle(scenarioTag = 'invalid-aisle'): GeneratedBookData {
-    const uniqueSuffix = nextUniqueDigits(6);
-    const isbn = `979${uniqueSuffix}`;
-    const aisle = `ABC${crypto.randomInt(10, 99)}`;
+    const token = nextUniqueToken();
+    const isbn = `979${token.slice(0, 6)}`;
+    const aisle = `ABC${token.slice(6, 9)}`;
     const expectedId = `${isbn}${aisle}`;
 
     const payload: AddBookRequest = {
-      name: `Invalid Aisle Book [${scenarioTag}-${uniqueSuffix}]`,
+      name: `Invalid Aisle Book [${scenarioTag}-${token}]`,
       isbn,
       aisle,
       author: `QA Architect ${scenarioTag}`,
@@ -58,11 +68,11 @@ export class TestDataFactory {
     return {
       payload,
       expectedId,
-      tag: `${scenarioTag}-${uniqueSuffix}`,
+      tag: `${scenarioTag}-${token}`,
     };
   }
 
   static createNonExistentBookId(): string {
-    return `999999${nextUniqueDigits(9)}`;
+    return `999999${nextUniqueToken()}`;
   }
 }

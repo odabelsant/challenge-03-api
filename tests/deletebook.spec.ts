@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { LibraryApiClient } from '../clients/LibraryApiClient';
 import {
+  assertBookMatches,
   assertContentType,
   assertJsonBody,
   assertSchema,
@@ -9,7 +10,11 @@ import {
 } from '../helpers/assertions';
 import { safeCleanupBooks } from '../helpers/cleanup';
 import { TestDataFactory } from '../helpers/test-data.factory';
-import { deleteBookSuccessSchema } from '../schemas/library.schemas';
+import {
+  deleteBookSuccessSchema,
+  errorResponseSchema,
+  getBookSuccessSchema,
+} from '../schemas/library.schemas';
 
 test.describe('POST /DeleteBook.php — Functional Suite', () => {
   test('API-005 — Eliminar libro existente', async ({ request }, testInfo) => {
@@ -39,18 +44,43 @@ test.describe('POST /DeleteBook.php — Functional Suite', () => {
       await attachApiEvidence(testInfo, 'API-005-verify-deleted-getbook', verifyResult);
       assertStatusCode(verifyResult, 404, 'API-005 verify deletion');
     } finally {
-      await safeCleanupBooks(client, createdIds, 'API-005');
+      await safeCleanupBooks(client, createdIds, 'API-005', testInfo);
     }
   });
 
   test('API-006 — Eliminar libro inexistente', async ({ request }, testInfo) => {
     const client = new LibraryApiClient(request);
+    const controlBook = TestDataFactory.createValidBook('api-006-control');
     const nonExistentId = TestDataFactory.createNonExistentBookId();
+    const createdIds = new Set<string>();
 
-    const result = await client.deleteBook({ ID: nonExistentId });
-    await attachApiEvidence(testInfo, 'API-006-deletebook-not-found', result);
+    try {
+      // Create a control book to confirm deleting a non-existent ID does not affect other resources
+      const setupResult = await client.addBook(controlBook.payload);
+      await attachApiEvidence(testInfo, 'API-006-setup-control-book', setupResult);
+      assertStatusCode(setupResult, 200, 'API-006 setup control book');
+      const controlId = setupResult.body?.ID ?? controlBook.expectedId;
+      createdIds.add(controlId);
 
-    assertStatusCode(result, 404, 'API-006');
-    expect(result.rawBody).toBeDefined();
+      const result = await client.deleteBook({ ID: nonExistentId });
+      await attachApiEvidence(testInfo, 'API-006-deletebook-not-found', result);
+
+      assertStatusCode(result, 404, 'API-006');
+      if (result.rawBody.trim().length > 0 && result.body !== null) {
+        assertSchema(result.body, errorResponseSchema, 'errorResponseSchema (API-006)');
+      } else {
+        expect(result.rawBody).toBeDefined();
+      }
+
+      // Verify control book remains intact
+      const controlCheck = await client.getBook(controlId);
+      await attachApiEvidence(testInfo, 'API-006-verify-control-intact', controlCheck);
+      assertStatusCode(controlCheck, 200, 'API-006 control book intact');
+      const controlBody = assertJsonBody(controlCheck);
+      assertSchema(controlBody, getBookSuccessSchema, 'getBookSuccessSchema (API-006 control)');
+      assertBookMatches(controlBody[0], controlBook.payload);
+    } finally {
+      await safeCleanupBooks(client, createdIds, 'API-006', testInfo);
+    }
   });
 });

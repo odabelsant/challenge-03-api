@@ -5,7 +5,7 @@ export const addBookSuccessSchema = {
     Msg: { type: 'string', minLength: 1 },
     ID: { type: 'string', minLength: 1 },
   },
-  additionalProperties: true,
+  additionalProperties: false,
 } as const;
 
 export const getBookSuccessSchema = {
@@ -20,7 +20,7 @@ export const getBookSuccessSchema = {
       aisle: { type: 'string', pattern: '^[0-9]+$' },
       author: { type: 'string', minLength: 1 },
     },
-    additionalProperties: true,
+    additionalProperties: false,
   },
 } as const;
 
@@ -29,6 +29,21 @@ export const deleteBookSuccessSchema = {
   required: ['msg'],
   properties: {
     msg: { type: 'string', minLength: 1 },
+  },
+  additionalProperties: false,
+} as const;
+
+/**
+ * Flexible error contract for 404 responses:
+ * The external API uses lowercase `msg`, while other error endpoints may vary.
+ */
+export const errorResponseSchema = {
+  type: 'object',
+  minProperties: 1,
+  properties: {
+    msg: { type: 'string', minLength: 1 },
+    Msg: { type: 'string', minLength: 1 },
+    error: { type: 'string', minLength: 1 },
   },
   additionalProperties: true,
 } as const;

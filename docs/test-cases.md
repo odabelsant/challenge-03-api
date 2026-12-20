@@ -2,134 +2,31 @@
 
 ## Matriz de Casos de Prueba
 
-| ID | Método | Endpoint | Escenario | Tipo | Esperado | Resultado Real |
-| --- | --- | --- | --- | --- | --- | --- |
-| API-001 | POST | Addbook | Crear libro válido | Positivo | 200 | **Fallido (SLA)** — HTTP 200 OK y contrato válido, pero latencia de 2018.01 ms > 500 ms (cold-start TLS/red) |
-| API-002 | POST | Addbook | Aisle alfabético | Negativo | 500 | **Exitoso** — HTTP 500 con cuerpo vacío (`""`) |
-| API-003 | GET | GetBook | Consultar existente | Positivo | 200 | **Exitoso** — HTTP 200 OK, array JSON válido, 305.59 ms < 500 ms |
-| API-004 | GET | GetBook | Consultar inexistente | Negativo | 404 | **Exitoso** — HTTP 404 con cuerpo JSON de error manejado de forma segura |
-| API-005 | POST | DeleteBook | Eliminar existente | Positivo | 200 | **Exitoso** — HTTP 200 OK (`{"msg":"book is successfully deleted"}`) y verificación posterior 404 |
-| API-006 | POST | DeleteBook | Eliminar inexistente | Negativo | 404 | **Exitoso** — HTTP 404 (`{"msg":"Delete Book operation failed..."}`) |
-| API-007 | CRUD | Integración | Crear, consultar y eliminar dos libros | Integración | Flujo completo | **Exitoso** — 18 pasos completados end-to-end en 4353 ms |
+| ID | Objetivo | Método y Endpoint | Datos de Entrada | Resultado Esperado | Validaciones Realizadas | Resultado Real | Estado |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| API-001 | Crear libro válido, verificar persistencia por GET y cumplir SLA < 500 ms | `POST /Library/Addbook.php` + `GET /Library/GetBook.php` | `TestDataFactory.createValidBook('api-001')` (`aisle` numérico sin ceros a la izquierda) | `200 OK`, `Msg` y `ID = isbn + aisle`, libro persistido en `GET`, latencia `< 500 ms` | Status `200`, `Content-Type`, `addBookSuccessSchema` (`additionalProperties: false`), `ID === expectedId`, verificación `GET` (`200` + `assertBookMatches`), SLA `< 500 ms` | `POST` `200 OK` y `GET` `200 OK` (`288.55 ms`), pero `POST` tardó `905.54 ms` (> `500 ms` SLA por cold-start TLS/red) | **FAIL** |
+| API-002 | Rechazar `aisle` alfabético y confirmar no creación | `POST /Library/Addbook.php` + `GET /Library/GetBook.php` | `TestDataFactory.createBookWithAlphabeticAisle('api-002')` (`aisle` `ABC...`) | `500` con cuerpo vacío (comportamiento observado de la API) y `404` en `GET` | Status `500`, `assertEmptyBody`, `result.body === null` (sin parseo JSON), verificación `GET` `404` | `POST` `500` con cuerpo vacío `""` (`881.78 ms`) y `GET` `404` (`860.15 ms`) | **PASS** |
+| API-003 | Consultar libro existente y validar contrato, valores y SLA < 500 ms | `GET /Library/GetBook.php?ID={id}` | Libro único creado en setup (`api-003`) | `200 OK`, array JSON con libro exacto, latencia `< 500 ms` | Status `200`, `Content-Type`, `Array.isArray`, `getBookSuccessSchema` (`additionalProperties: false`), campos obligatorios, `assertBookMatches`, SLA `< 500 ms` | `GET` `200 OK` en `274.26 ms` (`< 500 ms`), datos exactos (duración total del test `1530 ms`) | **PASS** |
+| API-004 | Consultar libro inexistente sin asumir formato único de error | `GET /Library/GetBook.php?ID={id}` | `TestDataFactory.createNonExistentBookId()` | `404` y manejo seguro de respuesta vacía o JSON de error | Status `404`, validación condicional con `errorResponseSchema` si hay cuerpo JSON | `GET` `404` (`1012.78 ms`) con `{"msg":"The book by requested bookid / author name does not exists!"}` | **PASS** |
+| API-005 | Eliminar libro existente y comprobar inaccesibilidad posterior | `POST /Library/DeleteBook.php` + `GET /Library/GetBook.php` | Libro único creado en setup (`api-005`) | `200 OK` en `DeleteBook` y `404` en `GET` posterior | Status `200`, `Content-Type`, `deleteBookSuccessSchema` (`additionalProperties: false`), `GET` posterior `404` | `DeleteBook` `200 OK` (`283.69 ms`), `GET` posterior `404` (`281.48 ms`) | **PASS** |
+| API-006 | Eliminar libro inexistente sin afectar otros recursos | `POST /Library/DeleteBook.php` + `GET /Library/GetBook.php` | Libro de control (`api-006-control`) + ID inexistente | `404` en `DeleteBook` y libro de control intacto (`200 OK`) | Status `404`, `errorResponseSchema`, verificación `GET` sobre libro de control (`200` + `assertBookMatches`) | `DeleteBook` `404` (`287.91 ms`), libro de control intacto (`200 OK`, `284.12 ms`) | **PASS** |
+| API-007 | Flujo CRUD completo e independiente con dos libros | `POST Addbook` + `GET GetBook` + `POST DeleteBook` | Dos libros únicos (`api-007-book1`, `api-007-book2`) | 18 pasos exitosos; al borrar libro 1, libro 2 sigue existiendo; ambos retornan `404` al final | `test.step` por operación, schemas estrictos, `assertBookMatches`, verificación intermedia de libro 2 tras borrar libro 1, `404` final para ambos | Todos los 18 pasos exitosos en `3503 ms` | **PASS** |
 
 ---
 
-## Detalle Individual de Casos
+## Auditoría de Rendimiento de API-001 (5 ejecuciones controladas + Sonda Keep-Alive)
 
-### API-001 — Crear libro válido
-
-- **Objetivo:** Verificar que `POST /Addbook.php` crea un libro válido, devuelve `200 OK`, cumple el contrato JSON (`Msg`, `ID = isbn + aisle`) y responde en menos de `500 ms`.
-- **Precondiciones:** Servicio disponible en `API_BASE_URL`.
-- **Datos de prueba:** Generados dinámicamente con `TestDataFactory.createValidBook('api-001')` (`isbn` numérico, `aisle` que cumple `^[0-9]+$`).
-- **Endpoint:** `POST /Library/Addbook.php`
-- **Pasos:**
-  1. Generar payload único y calcular `expectedId = isbn + aisle`.
-  2. Enviar `POST /Addbook.php`.
-  3. Validar status, `Content-Type`, JSON Schema, tipos, `ID === expectedId` y `durationMs < 500`.
-  4. En `finally`, eliminar el libro creado mediante `POST /DeleteBook.php`.
-- **Resultado esperado:** HTTP `200`, `Msg` y `ID` string, `ID === isbn + aisle`, tiempo `< 500 ms`.
-- **Assertions implementadas:** `assertStatusCode(200)`, `assertContentType('application/json')`, `assertJsonBody`, `assertRequiredFields(['Msg', 'ID'])`, `assertSchema(addBookSuccessSchema)`, `expect(body.ID).toBe(book.expectedId)`, `assertResponseTime(500)`.
-- **Evidencia:** Adjunto `API-001-addbook-response` en `reports/results.json` y `reports/html`.
-- **Resultado real:** **FALLIDO en SLA de tiempo** — Status `200`, `ID: "978921929290068"`, `Msg: "successfully added"`, pero `durationMs: 2018.01 ms` (excede `500 ms` por handshake TLS inicial y latencia externa). No se relajó la assertion para no ocultar una falla real.
-
----
-
-### API-002 — Crear libro con aisle alfabético
-
-- **Objetivo:** Verificar que `POST /Addbook.php` rechaza un `aisle` con caracteres alfabéticos devolviendo `500` con cuerpo vacío según el contrato.
-- **Precondiciones:** Servicio disponible.
-- **Datos de prueba:** `TestDataFactory.createBookWithAlphabeticAisle('api-002')` (`aisle` con prefijo `ABC`).
-- **Endpoint:** `POST /Library/Addbook.php`
-- **Pasos:**
-  1. Generar payload con `aisle` alfabético.
-  2. Enviar `POST /Addbook.php`.
-  3. Validar status `500` y cuerpo vacío.
-  4. En `finally`, limpiar si el servidor inesperadamente devolviera `200`.
-- **Resultado esperado:** HTTP `500` y cuerpo vacío (`""`).
-- **Assertions implementadas:** `assertStatusCode(500)`, `assertEmptyBody`.
-- **Evidencia:** Adjunto `API-002-addbook-invalid-aisle`.
-- **Resultado real:** **EXITOSO** — Status `500`, `body: ""`, `durationMs: 2048.14 ms`.
-
----
-
-### API-003 — Consultar libro existente
-
-- **Objetivo:** Verificar que `GET /GetBook.php?ID={id}` retorna `200 OK`, un array JSON con las claves y tipos esperados, coincidencia exacta con el libro creado y tiempo `< 500 ms`.
-- **Precondiciones:** Libro creado dinámicamente en el setup del test.
-- **Datos de prueba:** `TestDataFactory.createValidBook('api-003')`.
-- **Endpoint:** `GET /Library/GetBook.php?ID={id}`
-- **Pasos:**
-  1. Crear libro con `addBook`.
-  2. Consultar libro con `getBook(createdId)`.
-  3. Validar status `200`, array JSON, schema, claves, tipos, valores y tiempo `< 500 ms`.
-  4. En `finally`, eliminar el libro creado.
-- **Resultado esperado:** HTTP `200`, array con `book_name`, `isbn`, `aisle`, `author` y latencia `< 500 ms`.
-- **Assertions implementadas:** `assertStatusCode(200)`, `assertContentType`, `assertJsonBody`, `Array.isArray`, `assertSchema(getBookSuccessSchema)`, `assertRequiredFields`, `assertBookMatches`, `assertResponseTime(500)`.
-- **Evidencia:** Adjuntos `API-003-setup-addbook` y `API-003-getbook-response`.
-- **Resultado real:** **EXITOSO** — Status `200`, `durationMs: 305.59 ms` (`< 500 ms`), datos coincidentes.
-
----
-
-### API-004 — Consultar libro inexistente
-
-- **Objetivo:** Verificar que `GET /GetBook.php?ID={id}` retorna `404` para un ID inexistente y que el cliente maneja de forma segura respuestas sin cuerpo JSON o con error.
-- **Precondiciones:** ID único no existente generado por `TestDataFactory.createNonExistentBookId()`.
-- **Datos de prueba:** ID dinámico `999999...`.
-- **Endpoint:** `GET /Library/GetBook.php?ID={id}`
-- **Pasos:**
-  1. Generar ID inexistente.
-  2. Enviar `GET /GetBook.php`.
-  3. Validar status `404` y manejo seguro del cuerpo.
-- **Resultado esperado:** HTTP `404`.
-- **Assertions implementadas:** `assertStatusCode(404)`, `expect(result.rawBody).toBeDefined()`.
-- **Evidencia:** Adjunto `API-004-getbook-not-found`.
-- **Resultado real:** **EXITOSO** — Status `404`, cuerpo `{"msg":"The book by requested bookid / author name does not exists!"}`, `durationMs: 992.96 ms`.
-
----
-
-### API-005 — Eliminar libro existente
-
-- **Objetivo:** Verificar que `POST /DeleteBook.php` elimina un libro existente con `200 OK`, cumple el contrato y deja el recurso inaccesible (`404` al consultar).
-- **Precondiciones:** Libro creado dinámicamente en el setup del test.
-- **Datos de prueba:** `TestDataFactory.createValidBook('api-005')`.
-- **Endpoint:** `POST /Library/DeleteBook.php`
-- **Pasos:**
-  1. Crear libro con `addBook`.
-  2. Enviar `POST /DeleteBook.php` con `{ ID: createdId }`.
-  3. Validar status `200` y schema `deleteBookSuccessSchema`.
-  4. Confirmar con `GET /GetBook.php` que retorna `404`.
-- **Resultado esperado:** HTTP `200` en `DeleteBook` y `404` en `GetBook` posterior.
-- **Assertions implementadas:** `assertStatusCode(200)`, `assertContentType`, `assertJsonBody`, `assertSchema(deleteBookSuccessSchema)`, `assertStatusCode(404)` en verificación.
-- **Evidencia:** Adjuntos `API-005-setup-addbook`, `API-005-deletebook-response`, `API-005-verify-deleted-getbook`.
-- **Resultado real:** **EXITOSO** — `DeleteBook` `200 OK` (`{"msg":"book is successfully deleted"}`, `293.42 ms`), verificación `GetBook` `404` (`284.74 ms`).
-
----
-
-### API-006 — Eliminar libro inexistente
-
-- **Objetivo:** Verificar que `POST /DeleteBook.php` retorna `404` al intentar eliminar un ID inexistente.
-- **Precondiciones:** ID único no existente.
-- **Datos de prueba:** `TestDataFactory.createNonExistentBookId()`.
-- **Endpoint:** `POST /Library/DeleteBook.php`
-- **Pasos:**
-  1. Generar ID inexistente.
-  2. Enviar `POST /DeleteBook.php`.
-  3. Validar status `404`.
-- **Resultado esperado:** HTTP `404`.
-- **Assertions implementadas:** `assertStatusCode(404)`, `expect(result.rawBody).toBeDefined()`.
-- **Evidencia:** Adjunto `API-006-deletebook-not-found`.
-- **Resultado real:** **EXITOSO** — Status `404`, `{"msg":"Delete Book operation failed, looks like the book doesnt exists"}`, `870.98 ms`.
-
----
-
-### API-007 — Crear, consultar y eliminar dos libros (CRUD Integrado)
-
-- **Objetivo:** Validar el flujo completo CRUD de dos libros independientes en secuencia de 18 pasos con trazabilidad por paso (`test.step`).
-- **Precondiciones:** Servicio disponible.
-- **Datos de prueba:** Dos libros únicos (`api-007-book1` y `api-007-book2`) generados con `TestDataFactory.createValidBook`.
-- **Endpoints:** `POST /Addbook.php`, `GET /GetBook.php`, `POST /DeleteBook.php`.
-- **Pasos:** Pasos 1–18 según especificación (generar, crear 1 y 2, consultar 1 y 2, eliminar 1 y 2, verificar `404` para 1 y 2). Limpieza garantizada en `finally` para cualquier ID pendiente.
-- **Resultado esperado:** Flujo completo exitoso y ambos recursos eliminados (`404` final).
-- **Assertions implementadas:** Validación de status, schemas, campos, correspondencia de datos y `404` post-eliminación en cada `test.step`.
-- **Evidencia:** 8 adjuntos JSON en reporte HTML/JSON (`API-007-create-book1` hasta `API-007-verify-deleted-book2`).
-- **Resultado real:** **EXITOSO** — Los 18 pasos completados sin errores en `4353 ms`.
+1. **Repetición de `API-001` (`npx playwright test -g "API-001" --repeat-each=5`):**
+   - Ejecución 1: `897.16 ms` (FAIL SLA)
+   - Ejecución 2: `888.57 ms` (FAIL SLA)
+   - Ejecución 3: `921.08 ms` (FAIL SLA)
+   - Ejecución 4: `900.09 ms` (FAIL SLA)
+   - Ejecución 5: `1045.28 ms` (FAIL SLA)
+   - **Mínimo:** `888.57 ms` | **Máximo:** `1045.28 ms` | **Promedio:** `930.44 ms` | **SLA (`< 500 ms`):** `0/5` cumplidos.
+2. **Sonda controlada en un mismo `APIRequestContext` (Cold-Start vs Keep-Alive):**
+   - Petición #1 (cold-start: DNS + TCP + TLS + HTTP): `897.46 ms` (`896.99 ms` hasta headers).
+   - Petición #2 (keep-alive): `381.12 ms`
+   - Petición #3 (keep-alive): `291.22 ms`
+   - Petición #4 (keep-alive): `300.14 ms`
+   - Petición #5 (keep-alive): `342.55 ms`
+   - **Conclusión:** El fixture `request` de Playwright crea un `APIRequestContext` nuevo por test, por lo que `API-001` siempre paga ~550–600 ms de inicialización DNS/TCP/TLS sobre los ~300 ms de respuesta del servidor. Se conserva el SLA de `500 ms` y el estado **FAIL** como hallazgo real.

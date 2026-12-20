@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { LibraryApiClient } from '../clients/LibraryApiClient';
 import {
+  assertBookMatches,
   assertContentType,
   assertEmptyBody,
   assertJsonBody,
@@ -13,7 +14,7 @@ import {
 } from '../helpers/assertions';
 import { safeCleanupBooks } from '../helpers/cleanup';
 import { TestDataFactory } from '../helpers/test-data.factory';
-import { addBookSuccessSchema } from '../schemas/library.schemas';
+import { addBookSuccessSchema, getBookSuccessSchema } from '../schemas/library.schemas';
 
 test.describe('POST /Addbook.php — Functional Suite', () => {
   test('API-001 — Crear libro válido', async ({ request }, testInfo) => {
@@ -38,11 +39,20 @@ test.describe('POST /Addbook.php — Functional Suite', () => {
 
       expect(typeof body.Msg).toBe('string');
       expect(typeof body.ID).toBe('string');
+      expect(body.Msg.toLowerCase()).toContain('successfully added');
       expect(body.ID).toBe(book.expectedId);
+
+      // Verify persistence via GET before SLA check so existence is always evidenced
+      const getResult = await client.getBook(body.ID);
+      await attachApiEvidence(testInfo, 'API-001-verify-getbook', getResult);
+      assertStatusCode(getResult, 200, 'API-001 verify persistence');
+      const getBody = assertJsonBody(getResult);
+      assertSchema(getBody, getBookSuccessSchema, 'getBookSuccessSchema (API-001)');
+      assertBookMatches(getBody[0], book.payload);
 
       assertResponseTime(result, getMaxResponseMs(), 'API-001');
     } finally {
-      await safeCleanupBooks(client, createdIds, 'API-001');
+      await safeCleanupBooks(client, createdIds, 'API-001', testInfo);
     }
   });
 
@@ -61,8 +71,14 @@ test.describe('POST /Addbook.php — Functional Suite', () => {
 
       assertStatusCode(result, 500, 'API-002');
       assertEmptyBody(result);
+      expect(result.body).toBeNull();
+
+      // Confirm no book was persisted despite server error
+      const verifyResult = await client.getBook(invalidBook.expectedId);
+      await attachApiEvidence(testInfo, 'API-002-verify-not-created', verifyResult);
+      assertStatusCode(verifyResult, 404, 'API-002 verify not created');
     } finally {
-      await safeCleanupBooks(client, createdIds, 'API-002');
+      await safeCleanupBooks(client, createdIds, 'API-002', testInfo);
     }
   });
 });

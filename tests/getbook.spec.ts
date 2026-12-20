@@ -13,7 +13,7 @@ import {
 } from '../helpers/assertions';
 import { safeCleanupBooks } from '../helpers/cleanup';
 import { TestDataFactory } from '../helpers/test-data.factory';
-import { getBookSuccessSchema } from '../schemas/library.schemas';
+import { errorResponseSchema, getBookSuccessSchema } from '../schemas/library.schemas';
 
 test.describe('GET /GetBook.php — Functional Suite', () => {
   test('API-003 — Consultar libro existente', async ({ request }, testInfo) => {
@@ -48,7 +48,7 @@ test.describe('GET /GetBook.php — Functional Suite', () => {
       assertBookMatches(firstItem, book.payload);
       assertResponseTime(getResult, getMaxResponseMs(), 'API-003');
     } finally {
-      await safeCleanupBooks(client, createdIds, 'API-003');
+      await safeCleanupBooks(client, createdIds, 'API-003', testInfo);
     }
   });
 
@@ -60,7 +60,12 @@ test.describe('GET /GetBook.php — Functional Suite', () => {
     await attachApiEvidence(testInfo, 'API-004-getbook-not-found', result);
 
     assertStatusCode(result, 404, 'API-004');
-    // Verify safe handling even if response has no JSON body or non-JSON body
-    expect(result.rawBody).toBeDefined();
+
+    // Handle both JSON error payloads and empty/plain responses without assuming a single format
+    if (result.rawBody.trim().length > 0 && result.body !== null) {
+      assertSchema(result.body, errorResponseSchema, 'errorResponseSchema (API-004)');
+    } else {
+      expect(result.rawBody).toBeDefined();
+    }
   });
 });

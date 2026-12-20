@@ -58,36 +58,39 @@ export class LibraryApiClient {
     const url = `${this.baseUrl}/Addbook.php`;
     const start = performance.now();
     const response = await this.request.post(url, { data: payload });
-    const durationMs = Math.round((performance.now() - start) * 100) / 100;
 
-    return this.buildResult<AddBookResponse>('POST', url, response, durationMs);
+    return this.buildResult<AddBookResponse>('POST', url, response, start);
   }
 
   async getBook(id: string): Promise<ApiCallResult<GetBookItem[]>> {
     const url = `${this.baseUrl}/GetBook.php`;
     const start = performance.now();
     const response = await this.request.get(url, { params: { ID: id } });
-    const durationMs = Math.round((performance.now() - start) * 100) / 100;
 
-    return this.buildResult<GetBookItem[]>('GET', `${url}?ID=${encodeURIComponent(id)}`, response, durationMs);
+    return this.buildResult<GetBookItem[]>(
+      'GET',
+      `${url}?ID=${encodeURIComponent(id)}`,
+      response,
+      start
+    );
   }
 
   async deleteBook(payload: DeleteBookRequest): Promise<ApiCallResult<DeleteBookResponse>> {
     const url = `${this.baseUrl}/DeleteBook.php`;
     const start = performance.now();
     const response = await this.request.post(url, { data: payload });
-    const durationMs = Math.round((performance.now() - start) * 100) / 100;
 
-    return this.buildResult<DeleteBookResponse>('POST', url, response, durationMs);
+    return this.buildResult<DeleteBookResponse>('POST', url, response, start);
   }
 
   private async buildResult<T>(
     method: 'GET' | 'POST',
     url: string,
     response: APIResponse,
-    durationMs: number
+    startTimeMs: number
   ): Promise<ApiCallResult<T>> {
     const rawBody = await response.text();
+    const durationMs = Math.round((performance.now() - startTimeMs) * 100) / 100;
     let body: T | null = null;
     let parseError: string | undefined;
 
